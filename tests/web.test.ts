@@ -149,3 +149,19 @@ describe("deploy config", () => {
     expect(rateLimitBackend({ NODE_ENV: "development" })).toBe("memory");
   });
 });
+
+describe("API key or billing failures", () => {
+  it("tells visitors live chat is unavailable instead of 'try again'", async () => {
+    const { handleChat, isAccountProblem, UNAVAILABLE_MESSAGE } = await import("../src/web/chat-service");
+    const failing = (status: number, message: string) =>
+      ({ beta: { messages: { create: async () => { throw Object.assign(new Error(message), { status }); } } } }) as unknown as import("@anthropic-ai/sdk").default;
+    const d = (client: import("@anthropic-ai/sdk").default) => ({ limits: liveChatLimits({ ANTHROPIC_API_KEY: "sk-test" }), limiter: new MemoryLimiter(), ip: "9.9.9.9", client });
+
+    expect(await handleChat({ action: "start", lender: "harborline" }, d(failing(401, "invalid x-api-key")))).toMatchObject({ ok: false, status: 503, error: UNAVAILABLE_MESSAGE });
+    expect(isAccountProblem({ status: 400, message: "Your credit balance is too low" })).toBe(true);
+    expect(isAccountProblem({ status: 403, message: "forbidden" })).toBe(true);
+    // A temporary problem still says "try again".
+    expect(isAccountProblem({ status: 529, message: "overloaded" })).toBe(false);
+    expect(await handleChat({ action: "start", lender: "harborline" }, d(failing(529, "overloaded")))).toMatchObject({ ok: false, status: 502 });
+  });
+});

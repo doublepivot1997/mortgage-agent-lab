@@ -61,7 +61,18 @@ function view(s: AgentSession, limits: LiveChatLimits): ChatView {
   };
 }
 
-const cleanName = (n: unknown) => (typeof n === "string" ? n.replace(/[^\p{L}' -]/gu, "").trim().slice(0, 24) : "") || "Alex";
+export const UNAVAILABLE_MESSAGE =
+  "Live chat is temporarily unavailable. You can still watch recorded conversations under Transcripts, no setup needed.";
+
+/** Errors that only the site owner can fix: invalid/revoked key, no permission, or no credit left. */
+export function isAccountProblem(e: unknown): boolean {
+  const status = (e as { status?: unknown })?.status;
+  if (status === 401 || status === 403) return true;
+  const message = String((e as { message?: unknown })?.message ?? "");
+  return status === 400 && /credit balance|billing/i.test(message);
+}
+
+const cleanName =(n: unknown) => (typeof n === "string" ? n.replace(/[^\p{L}' -]/gu, "").trim().slice(0, 24) : "") || "Alex";
 
 export async function handleChat(req: ChatRequest, deps: ChatDeps): Promise<ChatResult> {
   const { limits } = deps;
@@ -106,6 +117,11 @@ export async function handleChat(req: ChatRequest, deps: ChatDeps): Promise<Chat
     return { ok: false, status: 400, error: "Unknown action." };
   } catch (e) {
     if (e instanceof TokenError) return { ok: false, status: 400, error: "This conversation can't be resumed. Start a new one." };
+    if (isAccountProblem(e)) {
+      // Retrying won't help visitors: the API key or billing needs attention. Say so, and point to replays.
+      console.error("ACTION NEEDED: Anthropic API key or billing problem", e);
+      return { ok: false, status: 503, error: UNAVAILABLE_MESSAGE };
+    }
     console.error("chat error", e);
     return { ok: false, status: 502, error: "The agent couldn't respond just now. Please try again." };
   }
