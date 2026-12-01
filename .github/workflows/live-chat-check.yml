@@ -1,0 +1,41 @@
+# Daily check that the public demo's live chat works end to end:
+# rate-limit database (Upstash) + Anthropic API key + model. If it fails, the run fails
+# and GitHub emails the repo owner. Costs about one short agent reply per day.
+name: Live chat check
+
+on:
+  schedule:
+    - cron: "0 14 * * *" # every day at 14:00 UTC (7am Pacific)
+  workflow_dispatch: {} # allows a manual "Run workflow" from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start a conversation on the live site
+        env:
+          SITE: https://mortgage-agent-lab.vercel.app
+        run: |
+          set -u
+          status=$(curl -s --max-time 60 "$SITE/api/chat" || true)
+          echo "Config: $status"
+          code=$(curl -s --max-time 90 -o reply.json -w '%{http_code}' -X POST "$SITE/api/chat" \
+            -H 'content-type: application/json' \
+            -d '{"action":"start","lender":"harborline","scenario":"weekday","first_name":"HealthCheck"}' || echo 000)
+          if [ "$code" = "200" ] && python3 -c "import json,sys; v=json.load(open('reply.json')); sys.exit(0 if v.get('turns') and v['turns'][-1].get('text') else 1)"; then
+            echo "OK: the agent replied."
+            python3 -c "import json; print('Agent:', json.load(open('reply.json'))['turns'][-1]['text'][:120])"
+          else
+            echo "::error title=Live chat is broken::HTTP $code"
+            echo "Response (no secrets):"; cat reply.json 2>/dev/null; echo
+            echo "How to read the 'code' field:"
+            echo "  rate_limit_store:...  -> Upstash database missing or disconnected (Vercel > Storage)"
+            echo "  model:401 / model:403 -> Anthropic API key expired or invalid (Vercel > Settings > Environment Variables)"
+            echo "  model:400 + credit    -> Anthropic billing / credit balance"
+            echo "  no code, HTTP 5xx/000 -> site down or deploy problem (Vercel > Deployments)"
+            exit 1
+          fi
