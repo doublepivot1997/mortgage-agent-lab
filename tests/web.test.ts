@@ -162,6 +162,10 @@ describe("API key or billing failures", () => {
     expect(isAccountProblem({ status: 403, message: "forbidden" })).toBe(true);
     // A temporary problem still says "try again".
     expect(isAccountProblem({ status: 529, message: "overloaded" })).toBe(false);
-    expect(await handleChat({ action: "start", lender: "harborline" }, d(failing(529, "overloaded")))).toMatchObject({ ok: false, status: 502 });
+    expect(await handleChat({ action: "start", lender: "harborline" }, d(failing(529, "overloaded")))).toMatchObject({ ok: false, status: 502, code: "model:529" });
+    // A broken rate-limit store is reported as such, not blamed on the model.
+    const brokenStore = { kind: "upstash" as const, hit: async () => { throw Object.assign(new Error("db not found"), { name: "UpstashError" }); } };
+    const ok = { beta: { messages: { create: async () => ({ content: [], stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0 } }) } } } as unknown as import("@anthropic-ai/sdk").default;
+    expect(await handleChat({ action: "start", lender: "harborline" }, { ...d(ok), limiter: brokenStore })).toMatchObject({ ok: false, status: 502, code: "rate_limit_store:UpstashError" });
   });
 });

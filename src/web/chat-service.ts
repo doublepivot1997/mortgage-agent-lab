@@ -33,7 +33,23 @@ export interface ChatView {
   messages_left: number;
 }
 
-export type ChatResult = { ok: true; view: ChatView } | { ok: false; status: number; error: string; retryAfterSec?: number };
+export type ChatResult = { ok: true; view: ChatView } | { ok: false; status: number; error: string; retryAfterSec?: number; code?: string };
+
+/** Tag an error with the step it came from, so failures are diagnosable without exposing secrets. */
+async function step<T>(name: "rate_limit_store" | "model", fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e && typeof e === "object") (e as { stage?: string }).stage ??= name;
+    throw e;
+  }
+}
+
+/** A short, secret-free description of a failure, e.g. "model:400:invalid_request_error". */
+export function errorCode(e: unknown): string {
+  const o = (e ?? {}) as { stage?: string; status?: unknown; name?: unknown; error?: { error?: { type?: unknown } } };
+  return [o.stage ?? "server", o.status ?? o.name ?? "error", o.error?.error?.type].filter(Boolean).join(":");
+}
 
 export interface ChatDeps {
   limits: LiveChatLimits;
@@ -82,7 +98,7 @@ export async function handleChat(req: ChatRequest, deps: ChatDeps): Promise<Chat
     if (req.action === "start") {
       if (!listLenders().includes(req.lender)) return { ok: false, status: 400, error: "Unknown lender." };
       const scenario = SCENARIOS[req.scenario ?? "live"] ? (req.scenario ?? "live") : "live";
-      const gate = await checkStart(deps.limiter, limits, deps.ip);
+      const gate = await step("rate_limit_store", () => checkStart(deps.limiter, limits, deps.ip));
       if (!gate.ok) return { ok: false, status: 429, error: gate.reason, retryAfterSec: gate.retryAfterSec };
 
       const fixed = SCENARIOS[scenario].now;
@@ -93,7 +109,7 @@ export async function handleChat(req: ChatRequest, deps: ChatDeps): Promise<Chat
         models: deps.models,
         client: deps.client,
       });
-      await session.start();
+      await step("model", () => session.start());
       return { ok: true, view: view(session, limits) };
     }
 
@@ -108,10 +124,10 @@ export async function handleChat(req: ChatRequest, deps: ChatDeps): Promise<Chat
       const borrowerTurns = state.transcript.filter((t) => t.role === "borrower").length;
       if (borrowerTurns >= limits.maxMessagesPerConversation) return { ok: false, status: 429, error: "This demo conversation hit its message limit. Start a new one." };
 
-      const gate = await checkMessage(deps.limiter, limits, deps.ip);
+      const gate = await step("rate_limit_store", () => checkMessage(deps.limiter, limits, deps.ip));
       if (!gate.ok) return { ok: false, status: 429, error: gate.reason, retryAfterSec: gate.retryAfterSec };
 
-      await session.send(message);
+      await step("model", () => session.send(message));
       return { ok: true, view: view(session, limits) };
     }
     return { ok: false, status: 400, error: "Unknown action." };
@@ -120,9 +136,9 @@ export async function handleChat(req: ChatRequest, deps: ChatDeps): Promise<Chat
     if (isAccountProblem(e)) {
       // Retrying won't help visitors: the API key or billing needs attention. Say so, and point to replays.
       console.error("ACTION NEEDED: Anthropic API key or billing problem", e);
-      return { ok: false, status: 503, error: UNAVAILABLE_MESSAGE };
+      return { ok: false, status: 503, error: UNAVAILABLE_MESSAGE, code: errorCode(e) };
     }
-    console.error("chat error", e);
-    return { ok: false, status: 502, error: "The agent couldn't respond just now. Please try again." };
+    console.error("chat error", errorCode(e), e);
+    return { ok: false, status: 502, error: "The agent couldn't respond just now. Please try again.", code: errorCode(e) };
   }
 }

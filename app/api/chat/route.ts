@@ -35,7 +35,7 @@ export async function POST(req: Request) {
   const result = await handleChat(body, { limits, limiter, ip: clientIp(req) });
   if (result.ok) return NextResponse.json(result.view);
   return NextResponse.json(
-    { error: result.error },
+    { error: result.error, ...(result.code ? { code: result.code } : {}) },
     { status: result.status, headers: result.retryAfterSec ? { "Retry-After": String(result.retryAfterSec) } : undefined },
   );
 }
