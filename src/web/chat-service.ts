@@ -133,7 +133,8 @@ export async function handleChat(req: ChatRequest, deps: ChatDeps): Promise<Chat
     return { ok: false, status: 400, error: "Unknown action." };
   } catch (e) {
     if (e instanceof TokenError) return { ok: false, status: 400, error: "This conversation can't be resumed. Start a new one." };
-    if (isAccountProblem(e)) {
+    if (isAccountProblem(e) || (e as { stage?: string })?.stage === "rate_limit_store") {
+      // Key/billing problems and an unreachable rate-limit store both need the site owner, not a retry.
       // Retrying won't help visitors: the API key or billing needs attention. Say so, and point to replays.
       console.error("ACTION NEEDED: Anthropic API key or billing problem", e);
       return { ok: false, status: 503, error: UNAVAILABLE_MESSAGE, code: errorCode(e) };

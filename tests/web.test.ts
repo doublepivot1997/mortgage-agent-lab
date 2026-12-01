@@ -166,6 +166,6 @@ describe("API key or billing failures", () => {
     // A broken rate-limit store is reported as such, not blamed on the model.
     const brokenStore = { kind: "upstash" as const, hit: async () => { throw Object.assign(new Error("db not found"), { name: "UpstashError" }); } };
     const ok = { beta: { messages: { create: async () => ({ content: [], stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0 } }) } } } as unknown as import("@anthropic-ai/sdk").default;
-    expect(await handleChat({ action: "start", lender: "harborline" }, { ...d(ok), limiter: brokenStore })).toMatchObject({ ok: false, status: 502, code: "rate_limit_store:UpstashError" });
+    expect(await handleChat({ action: "start", lender: "harborline" }, { ...d(ok), limiter: brokenStore })).toMatchObject({ ok: false, status: 503, error: UNAVAILABLE_MESSAGE, code: "rate_limit_store:UpstashError" });
   });
 });
